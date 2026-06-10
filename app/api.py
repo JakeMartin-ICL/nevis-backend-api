@@ -1,14 +1,32 @@
 import uuid
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.embeddings import EmbeddingModel, generate_embedding
+from app.embeddings import (
+    EmbeddingModel,
+    generate_document_embedding,
+    generate_query_embedding,
+)
 from app.models import Client, Document
-from app.schemas import ClientCreate, ClientResponse, DocumentCreate, DocumentResponse
+from app.schemas import (
+    ClientCreate,
+    ClientResponse,
+    ClientSearchResult,
+    DocumentCreate,
+    DocumentResponse,
+    DocumentSearchResult,
+    SearchResult,
+)
+from app.search import (
+    DEFAULT_SEARCH_RESULT_LIMIT,
+    MAX_SEARCH_RESULT_LIMIT,
+    search_clients,
+    search_documents,
+)
 
 router = APIRouter()
 
@@ -49,9 +67,50 @@ def create_document(
         )
 
     embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
-    embedding = generate_embedding(embedding_model, payload.content)
+    embedding = generate_document_embedding(embedding_model, payload.content)
     document = Document(client_id=id, embedding=embedding, **payload.model_dump())
     db.add(document)
     db.commit()
     db.refresh(document)
     return document
+
+
+@router.get("/search", response_model=list[SearchResult])
+def search(
+    request: Request,
+    q: Annotated[str, Query(min_length=1, max_length=200)],
+    limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULT_LIMIT)] = DEFAULT_SEARCH_RESULT_LIMIT,
+    db: Session = Depends(get_db),
+) -> list[SearchResult]:
+    query = q.strip()
+    if not query:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Search query must not be blank",
+        )
+
+    embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
+    query_embedding = generate_query_embedding(embedding_model, query)
+
+    client_results = [
+        ClientSearchResult(
+            type="client",
+            score=1.0,
+            **ClientResponse.model_validate(client).model_dump(),
+        )
+        for client in search_clients(db, query, limit)
+    ]
+    document_results = [
+        DocumentSearchResult(
+            type="document",
+            score=similarity,
+            **DocumentResponse.model_validate(document).model_dump(),
+        )
+        for document, similarity in search_documents(db, query_embedding, limit)
+    ]
+
+    return sorted(
+        [*client_results, *document_results],
+        key=lambda result: result.score,
+        reverse=True,
+    )[:limit]

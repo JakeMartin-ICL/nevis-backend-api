@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -46,3 +47,19 @@ class DocumentResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ClientSearchResult(ClientResponse):
+    type: Literal["client"]
+    score: float
+
+
+class DocumentSearchResult(DocumentResponse):
+    type: Literal["document"]
+    score: float
+
+
+SearchResult = Annotated[
+    ClientSearchResult | DocumentSearchResult,
+    Field(discriminator="type"),
+]
