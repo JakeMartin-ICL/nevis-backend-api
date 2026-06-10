@@ -56,8 +56,7 @@ Place the generated value in `.env` as `API_KEY`. The API will not start without
 at least 32 characters.
 
 Document summaries are optional. Set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` to
-enable them; OpenAI takes priority when both are configured. Generated summaries are stored
-on the document, so later requests return the cached value without another provider call.
+enable them; OpenAI takes priority when both are configured.
 
 Stop the stack without deleting PostgreSQL data:
 
@@ -115,6 +114,17 @@ Results are grouped with clients before documents, then ordered by descending sc
 each group. This prioritizes the advisor's primary client lookup workflow and avoids treating
 trigram and vector scores as directly comparable measurements. The `limit` is applied after
 the results are merged and ordered.
+
+## Document summary behavior
+
+Summaries are generated lazily through `GET /documents/{id}/summary`, rather than when a
+document is created. LLM requests add latency and cost, so generating only when requested
+avoids spending either on summaries that may never be used.
+
+The first summary request calls the configured provider and persists the result on the
+document. Later requests return that cached value without another LLM call. Search does not
+generate summaries: a document result contains its cached summary when one already exists,
+or `null` when the summary endpoint has not yet been called.
 
 ## Build and deploy the image
 
@@ -213,6 +223,9 @@ Example response:
 
 ### Get a document summary
 
+The first request generates and stores the summary. Subsequent requests return the stored
+value.
+
 Linux/macOS:
 
 ```bash
@@ -237,6 +250,8 @@ Example response:
 ```
 
 ### Search clients and documents
+
+Document results expose an existing cached summary but do not generate one during search.
 
 Linux/macOS:
 

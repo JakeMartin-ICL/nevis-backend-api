@@ -44,7 +44,12 @@ class DocumentResponse(BaseModel):
     client_id: uuid.UUID
     title: str
     content: str
-    summary: str | None
+    summary: str | None = Field(
+        description=(
+            "Cached summary, or null until one is generated through "
+            "GET /documents/{id}/summary."
+        )
+    )
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

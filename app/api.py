@@ -83,6 +83,12 @@ def create_document(
     "/documents/{id}/summary",
     response_model=DocumentSummaryResponse,
     summary="Get or generate a document summary",
+    description=(
+        "Returns the document's cached summary when available. Otherwise, generates a "
+        "summary using the configured LLM provider, stores it on the document, and returns "
+        "it. Summaries are generated on demand rather than during ingestion to avoid LLM "
+        "latency and cost for documents whose summaries may never be requested."
+    ),
 )
 def get_document_summary(
     id: uuid.UUID,
@@ -120,7 +126,9 @@ def get_document_summary(
         "trigram-only clients use their trigram score, and documents use cosine similarity. "
         "Results place clients before documents and sort each group by descending score. "
         "This keeps client lookup prominent and avoids directly comparing scores produced "
-        "by different retrieval methods."
+        "by different retrieval methods. Document results include a summary only when one "
+        "has previously been generated through the summary endpoint; searching never "
+        "triggers summary generation."
     ),
 )
 def search(
