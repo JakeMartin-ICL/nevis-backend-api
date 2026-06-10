@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -57,6 +58,17 @@ class DocumentResponse(BaseModel):
 
 class DocumentSummaryResponse(BaseModel):
     summary: str
+
+
+class DataResetResource(StrEnum):
+    DOCUMENTS = "documents"
+    CLIENTS = "clients"
+    ALL = "all"
+
+
+class DataResetResponse(BaseModel):
+    clients_deleted: int
+    documents_deleted: int
 
 
 class ClientSearchResult(ClientResponse):

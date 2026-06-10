@@ -10,8 +10,11 @@ A FastAPI service for storing and searching wealth management clients and their 
 - pg_trgm fuzzy matching for client fields
 - Cached document summaries using an optional OpenAI or Anthropic provider
 - `POST /clients`
+- `DELETE /clients/{id}`
 - `POST /clients/{client_id}/documents`
+- `DELETE /documents/{id}`
 - `GET /documents/{id}/summary`
+- Optional `DELETE /admin/data` test-data reset
 - `GET /search?q=...&limit=25`
 - Pydantic request and response schemas
 - API tests using an isolated SQLite database
@@ -125,6 +128,26 @@ The first summary request calls the configured provider and persists the result 
 document. Later requests return that cached value without another LLM call. Search does not
 generate summaries: a document result contains its cached summary when one already exists,
 or `null` when the summary endpoint has not yet been called.
+
+## Data deletion
+
+Deletion endpoints are intended only for disposable test environments and are disabled by
+default. Set `ENABLE_TEST_DELETION=true` to enable them.
+
+`DELETE /documents/{id}` removes one document. `DELETE /clients/{id}` removes one client and
+all of their documents, because a document cannot exist without its owning client.
+
+```text
+DELETE /documents/{id}
+DELETE /clients/{id}
+DELETE /admin/data?resource=documents&confirm=true
+DELETE /admin/data?resource=clients&confirm=true
+DELETE /admin/data?resource=all&confirm=true
+```
+
+The `documents` scope preserves clients. Both `clients` and `all` currently clear clients
+and documents. `ENABLE_TEST_DELETION` should remain disabled in deployed or shared
+environments.
 
 ## Build and deploy the image
 

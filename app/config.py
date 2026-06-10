@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     api_key: SecretStr = Field(min_length=32)
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
+    enable_test_deletion: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

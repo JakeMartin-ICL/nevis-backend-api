@@ -29,6 +29,7 @@ services:
       API_KEY: ${API_KEY:?Set API_KEY in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ENABLE_TEST_DELETION: ${ENABLE_TEST_DELETION:-false}
     ports:
       - "${API_PORT:-8000}:8000"
     depends_on:

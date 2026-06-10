@@ -1,10 +1,12 @@
 import uuid
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.config import Settings, get_settings
 from app.database import get_db
 from app.embeddings import (
     EmbeddingModel,
@@ -16,6 +18,8 @@ from app.schemas import (
     ClientCreate,
     ClientResponse,
     ClientSearchResult,
+    DataResetResource,
+    DataResetResponse,
     DocumentCreate,
     DocumentResponse,
     DocumentSearchResult,
@@ -35,6 +39,16 @@ from app.summaries import get_summary_provider
 router = APIRouter(dependencies=[Depends(require_api_key)])
 
 
+def require_test_deletion_enabled(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> None:
+    if not settings.enable_test_deletion:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Test deletion endpoints are disabled",
+        )
+
+
 @router.post("/clients", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> Client:
     client = Client(**payload.model_dump())
@@ -51,6 +65,25 @@ def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> Clien
 
     db.refresh(client)
     return client
+
+
+@router.delete(
+    "/clients/{id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a client and their documents",
+    dependencies=[Depends(require_test_deletion_enabled)],
+)
+def delete_client(id: uuid.UUID, db: Session = Depends(get_db)) -> Response:
+    client = db.get(Client, id)
+    if client is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Client not found",
+        )
+
+    db.delete(client)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -77,6 +110,25 @@ def create_document(
     db.commit()
     db.refresh(document)
     return document
+
+
+@router.delete(
+    "/documents/{id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a document",
+    dependencies=[Depends(require_test_deletion_enabled)],
+)
+def delete_document(id: uuid.UUID, db: Session = Depends(get_db)) -> Response:
+    document = db.get(Document, id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+
+    db.delete(document)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -114,6 +166,49 @@ def get_document_summary(
     document.summary = provider.summarise(document.content)
     db.commit()
     return DocumentSummaryResponse(summary=document.summary)
+
+
+@router.delete(
+    "/admin/data",
+    response_model=DataResetResponse,
+    summary="Clear test data",
+    dependencies=[Depends(require_test_deletion_enabled)],
+    description=(
+        "Destructive testing utility, disabled unless ENABLE_TEST_DELETION=true. Clearing "
+        "documents preserves clients. Clearing clients also removes their documents; "
+        "the all option currently has the same effect and is retained for future data types."
+    ),
+)
+def reset_data(
+    resource: Annotated[DataResetResource, Query(description="Data type to clear.")],
+    confirm: Annotated[
+        bool,
+        Query(description="Must be true to confirm this destructive operation."),
+    ],
+    db: Session = Depends(get_db),
+) -> DataResetResponse:
+    if not confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Set confirm=true to clear data",
+        )
+
+    documents_deleted = 0
+    clients_deleted = 0
+
+    if resource in {DataResetResource.DOCUMENTS, DataResetResource.CLIENTS, DataResetResource.ALL}:
+        document_result = db.execute(delete(Document))
+        documents_deleted = document_result.rowcount
+
+    if resource in {DataResetResource.CLIENTS, DataResetResource.ALL}:
+        client_result = db.execute(delete(Client))
+        clients_deleted = client_result.rowcount
+
+    db.commit()
+    return DataResetResponse(
+        clients_deleted=clients_deleted,
+        documents_deleted=documents_deleted,
+    )
 
 
 @router.get(

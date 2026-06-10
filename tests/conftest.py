@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.main as main_module
+from app.config import Settings, get_settings
 from app.database import Base, get_db
 from app.embeddings import EMBEDDING_DIMENSIONS
 from app.main import app
@@ -69,3 +70,15 @@ def client(
     with TestClient(app, headers={"X-API-Key": TEST_API_KEY}) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def data_reset_client(client: TestClient) -> Generator[TestClient, None, None]:
+    settings = Settings(
+        api_key=TEST_API_KEY,
+        database_url="sqlite://",
+        enable_test_deletion=True,
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
+    yield client
+    app.dependency_overrides.pop(get_settings, None)
