@@ -81,6 +81,7 @@ def test_search_returns_document_with_similarity_score(
             "client_id": str(owner.id),
             "title": "Address evidence",
             "content": "Utility bill dated May 2026",
+            "summary": None,
             "created_at": document.created_at.isoformat().replace("+00:00", "Z"),
         }
     ]

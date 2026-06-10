@@ -41,6 +41,7 @@ def test_create_document_for_client(
         "client_id": client_id,
         "title": "Address proof",
         "content": "Utility bill dated May 2026",
+        "summary": None,
         "created_at": created_at,
     }
     assert embedding_model.calls == [("Utility bill dated May 2026", True)]

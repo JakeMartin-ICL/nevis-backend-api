@@ -37,6 +37,7 @@ class Document(Base):
     )
     title: Mapped[str] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Existing documents require this to remain nullable until embeddings are backfilled.
     embedding: Mapped[list[float] | None] = mapped_column(
         VECTOR(EMBEDDING_DIMENSIONS),

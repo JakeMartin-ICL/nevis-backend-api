@@ -44,9 +44,14 @@ class DocumentResponse(BaseModel):
     client_id: uuid.UUID
     title: str
     content: str
+    summary: str | None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class DocumentSummaryResponse(BaseModel):
+    summary: str
 
 
 class ClientSearchResult(ClientResponse):

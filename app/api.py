@@ -19,6 +19,7 @@ from app.schemas import (
     DocumentCreate,
     DocumentResponse,
     DocumentSearchResult,
+    DocumentSummaryResponse,
     SearchResult,
 )
 from app.search import (
@@ -29,6 +30,7 @@ from app.search import (
     search_documents,
 )
 from app.security import require_api_key
+from app.summaries import get_summary_provider
 
 router = APIRouter(dependencies=[Depends(require_api_key)])
 
@@ -75,6 +77,37 @@ def create_document(
     db.commit()
     db.refresh(document)
     return document
+
+
+@router.get(
+    "/documents/{id}/summary",
+    response_model=DocumentSummaryResponse,
+    summary="Get or generate a document summary",
+)
+def get_document_summary(
+    id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> DocumentSummaryResponse:
+    document = db.get(Document, id)
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Document not found",
+        )
+
+    if document.summary is not None:
+        return DocumentSummaryResponse(summary=document.summary)
+
+    provider = get_summary_provider()
+    if provider is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No LLM provider configured",
+        )
+
+    document.summary = provider.summarise(document.content)
+    db.commit()
+    return DocumentSummaryResponse(summary=document.summary)
 
 
 @router.get(
