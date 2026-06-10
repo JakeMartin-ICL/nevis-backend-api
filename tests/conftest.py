@@ -1,4 +1,10 @@
+# ruff: noqa: E402
+
+import os
 from collections.abc import Generator
+
+TEST_API_KEY = "test-api-key-that-is-at-least-32-characters-long"
+os.environ.setdefault("API_KEY", TEST_API_KEY)
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,6 +66,6 @@ def client(
         yield db_session
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"X-API-Key": TEST_API_KEY}) as test_client:
         yield test_client
     app.dependency_overrides.clear()

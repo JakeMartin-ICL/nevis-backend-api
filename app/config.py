@@ -1,10 +1,12 @@
 from functools import lru_cache
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/nevis"
+    api_key: SecretStr = Field(min_length=32)
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

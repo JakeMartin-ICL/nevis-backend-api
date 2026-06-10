@@ -28,8 +28,9 @@ from app.search import (
     search_clients_trgm,
     search_documents,
 )
+from app.security import require_api_key
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_api_key)])
 
 
 @router.post("/clients", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)

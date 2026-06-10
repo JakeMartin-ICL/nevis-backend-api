@@ -38,13 +38,22 @@ docker compose logs -f api
 
 Open `http://127.0.0.1:8000/docs` for the generated API documentation.
 
-The defaults work without an `.env` file. For custom credentials, ports, or image name:
+Create the required environment file:
 
 ```bash
 cp .env.example .env
 ```
 
 On Windows PowerShell, use `Copy-Item .env.example .env`.
+
+Set a strong API key before starting the stack:
+
+```bash
+openssl rand -hex 32
+```
+
+Place the generated value in `.env` as `API_KEY`. The API will not start without a key of
+at least 32 characters.
 
 Stop the stack without deleting PostgreSQL data:
 
@@ -108,6 +117,10 @@ PostgreSQL to server loopback only; the API is the externally published service.
 For an externally managed PostgreSQL instance, the migration role must be allowed to enable
 the `vector` and `pg_trgm` extensions, or those extensions must be installed in advance.
 
+All business endpoints require the API key in the `X-API-Key` header. `/health`, `/docs`,
+and `/openapi.json` remain public. Use the **Authorize** button in Swagger UI to enter the
+key when testing interactively.
+
 ## Example requests
 
 ### Create a client
@@ -117,6 +130,7 @@ Linux/macOS:
 ```bash
 curl -X POST http://127.0.0.1:8000/clients \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
   -d '{"first_name":"John","last_name":"Doe","email":"john.doe@neviswealth.com","description":"Long-standing client","social_links":[]}'
 ```
 
@@ -125,6 +139,7 @@ Windows PowerShell:
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/clients `
   -ContentType "application/json" `
+  -Headers @{"X-API-Key"=$env:API_KEY} `
   -Body '{"first_name":"John","last_name":"Doe","email":"john.doe@neviswealth.com","description":"Long-standing client","social_links":[]}'
 ```
 
@@ -150,6 +165,7 @@ Linux/macOS:
 ```bash
 curl -X POST http://127.0.0.1:8000/clients/<client-id>/documents \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
   -d '{"title":"Address proof","content":"Utility bill dated May 2026"}'
 ```
 
@@ -158,6 +174,7 @@ Windows PowerShell:
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/clients/<client-id>/documents `
   -ContentType "application/json" `
+  -Headers @{"X-API-Key"=$env:API_KEY} `
   -Body '{"title":"Address proof","content":"Utility bill dated May 2026"}'
 ```
 
@@ -178,13 +195,16 @@ Example response:
 Linux/macOS:
 
 ```bash
-curl "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
+curl -H "X-API-Key: $API_KEY" \
+  "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
 ```
 
 Windows PowerShell:
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
+Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/search?q=address%20proof&limit=25" `
+  -Headers @{"X-API-Key"=$env:API_KEY}
 ```
 
 Example response:
