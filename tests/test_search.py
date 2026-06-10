@@ -9,9 +9,9 @@ import app.api as api_module
 from app.embeddings import QUERY_INSTRUCTION
 from app.models import Client, Document
 from app.search import (
-    DEFAULT_SEARCH_RESULT_LIMIT,
+    DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     DOCUMENT_SIMILARITY_THRESHOLD,
-    MAX_SEARCH_RESULT_LIMIT,
+    MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
     client_trgm_search_statement,
     document_search_statement,
 )
@@ -33,18 +33,22 @@ def test_search_finds_client_by_partial_email(
     monkeypatch.setattr(api_module, "search_documents", lambda *_: [])
     monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
 
-    response = client.get("/search", params={"q": "NevisWealth"})
+    response = client.get(
+        "/search",
+        params={"q": "NevisWealth", "document_limit": 0},
+    )
 
     assert response.status_code == 200
     assert response.json()[0]["type"] == "client"
     assert response.json()[0]["email"] == "john.doe@neviswealth.com"
     assert response.json()[0]["score"] == 1.0
-    assert embedding_model.calls == [(QUERY_INSTRUCTION + "NevisWealth", True)]
+    assert embedding_model.calls == []
 
 
 def test_search_returns_document_with_similarity_score(
     client: TestClient,
     db_session: Session,
+    embedding_model,
     monkeypatch,
 ) -> None:
     owner = Client(
@@ -69,7 +73,10 @@ def test_search_returns_document_with_similarity_score(
     monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
     monkeypatch.setattr(api_module, "search_documents", lambda *_: [(document, 0.73)])
 
-    response = client.get("/search", params={"q": "address proof"})
+    response = client.get(
+        "/search",
+        params={"q": "address proof", "client_limit": 0},
+    )
 
     assert response.status_code == 200
     assert response.json() == [
@@ -84,9 +91,14 @@ def test_search_returns_document_with_similarity_score(
             "created_at": document.created_at.isoformat().replace("+00:00", "Z"),
         }
     ]
+    assert embedding_model.calls == [(QUERY_INSTRUCTION + "address proof", True)]
 
 
-def test_search_defaults_to_25_results(client: TestClient, monkeypatch) -> None:
+def test_search_defaults_to_25_results_per_type(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
     clients = [
         Client(
             id=uuid.uuid4(),
@@ -95,19 +107,46 @@ def test_search_defaults_to_25_results(client: TestClient, monkeypatch) -> None:
             email=f"client{i}@example.com",
             social_links=[],
         )
-        for i in range(DEFAULT_SEARCH_RESULT_LIMIT + 5)
+        for i in range(DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE + 5)
     ]
+    owner = Client(
+        id=uuid.uuid4(),
+        first_name="Owner",
+        last_name="Example",
+        email="owner@example.com",
+        social_links=[],
+    )
+    document = Document(
+        id=uuid.uuid4(),
+        client_id=owner.id,
+        title="Relevant document",
+        content="Relevant content",
+        embedding=[0.5] * 384,
+    )
+    db_session.add_all([owner, document])
+    db_session.commit()
+    db_session.refresh(document)
+
     monkeypatch.setattr(api_module, "search_clients_ilike", lambda *_: clients)
     monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
-    monkeypatch.setattr(api_module, "search_documents", lambda *_: [])
+    monkeypatch.setattr(
+        api_module,
+        "search_documents",
+        lambda *_: [
+            (document, 1 - index / 100)
+            for index in range(DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE + 5)
+        ],
+    )
 
     response = client.get("/search", params={"q": "client"})
 
     assert response.status_code == 200
-    assert len(response.json()) == DEFAULT_SEARCH_RESULT_LIMIT
+    assert len(response.json()) == 2 * DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE
+    assert [result["type"] for result in response.json()].count("client") == 25
+    assert [result["type"] for result in response.json()].count("document") == 25
 
 
-def test_search_accepts_a_smaller_result_limit(client: TestClient, monkeypatch) -> None:
+def test_search_accepts_a_smaller_client_limit(client: TestClient, monkeypatch) -> None:
     clients = [
         Client(
             id=uuid.uuid4(),
@@ -122,13 +161,16 @@ def test_search_accepts_a_smaller_result_limit(client: TestClient, monkeypatch) 
     monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
     monkeypatch.setattr(api_module, "search_documents", lambda *_: [])
 
-    response = client.get("/search", params={"q": "client", "limit": 2})
+    response = client.get(
+        "/search",
+        params={"q": "client", "client_limit": 2, "document_limit": 0},
+    )
 
     assert response.status_code == 200
     assert len(response.json()) == 2
 
 
-def test_search_accepts_limit_up_to_100(client: TestClient, monkeypatch) -> None:
+def test_search_accepts_client_limit_up_to_100(client: TestClient, monkeypatch) -> None:
     clients = [
         Client(
             id=uuid.uuid4(),
@@ -137,33 +179,67 @@ def test_search_accepts_limit_up_to_100(client: TestClient, monkeypatch) -> None
             email=f"client{i}@example.com",
             social_links=[],
         )
-        for i in range(MAX_SEARCH_RESULT_LIMIT)
+        for i in range(MAX_SEARCH_RESULT_LIMIT_PER_TYPE)
     ]
     monkeypatch.setattr(api_module, "search_clients_ilike", lambda *_: clients)
     monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
     monkeypatch.setattr(api_module, "search_documents", lambda *_: [])
 
-    response = client.get("/search", params={"q": "client", "limit": 100})
+    response = client.get(
+        "/search",
+        params={"q": "client", "client_limit": 100, "document_limit": 0},
+    )
 
     assert response.status_code == 200
-    assert len(response.json()) == MAX_SEARCH_RESULT_LIMIT
+    assert len(response.json()) == MAX_SEARCH_RESULT_LIMIT_PER_TYPE
 
 
-def test_search_rejects_limit_over_100(client: TestClient) -> None:
-    response = client.get("/search", params={"q": "client", "limit": 101})
+@pytest.mark.parametrize(
+    ("parameter", "value"),
+    [
+        ("client_limit", -1),
+        ("client_limit", 101),
+        ("document_limit", -1),
+        ("document_limit", 101),
+    ],
+)
+def test_search_rejects_limit_outside_allowed_range(
+    client: TestClient,
+    parameter: str,
+    value: int,
+) -> None:
+    response = client.get("/search", params={"q": "client", parameter: value})
 
     assert response.status_code == 422
 
 
-@pytest.mark.parametrize("limit", ["", "0"])
-def test_search_rejects_invalid_lower_limit(client: TestClient, limit: str) -> None:
-    response = client.get("/search", params={"q": "client", "limit": limit})
+def test_search_can_skip_both_result_types(
+    client: TestClient,
+    embedding_model,
+    monkeypatch,
+) -> None:
+    def fail_if_called(*_):
+        raise AssertionError("disabled search path should not run")
 
-    assert response.status_code == 422
+    monkeypatch.setattr(api_module, "search_clients_ilike", fail_if_called)
+    monkeypatch.setattr(api_module, "search_clients_trgm", fail_if_called)
+    monkeypatch.setattr(api_module, "search_documents", fail_if_called)
+
+    response = client.get(
+        "/search",
+        params={"q": "client", "client_limit": 0, "document_limit": 0},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == []
+    assert embedding_model.calls == []
 
 
 def test_document_search_uses_cosine_distance_and_threshold() -> None:
-    statement = document_search_statement([0.0] * 384, DEFAULT_SEARCH_RESULT_LIMIT)
+    statement = document_search_statement(
+        [0.0] * 384,
+        DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    )
     compiled = statement.compile(dialect=postgresql.dialect())
     sql = str(compiled)
 
@@ -173,7 +249,10 @@ def test_document_search_uses_cosine_distance_and_threshold() -> None:
 
 
 def test_client_trgm_search_uses_similarity_and_threshold() -> None:
-    statement = client_trgm_search_statement("jon", DEFAULT_SEARCH_RESULT_LIMIT)
+    statement = client_trgm_search_statement(
+        "jon",
+        DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    )
     compiled = statement.compile(dialect=postgresql.dialect())
     sql = str(compiled).lower()
 

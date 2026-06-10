@@ -15,7 +15,7 @@ A FastAPI service for storing and searching wealth management clients and their 
 - `DELETE /documents/{id}`
 - `GET /documents/{id}/summary`
 - Optional `DELETE /admin/data` test-data reset
-- `GET /search?q=...&limit=25`
+- `GET /search?q=...&client_limit=25&document_limit=25`
 - Pydantic request and response schemas
 - API tests using an isolated SQLite database
 
@@ -100,7 +100,8 @@ uvicorn app.main:app --reload
 When running natively, the first API startup downloads the embedding model from Hugging
 Face. Later startups use the local model cache.
 
-Search returns 25 results by default. The `limit` query parameter accepts values up to 100.
+Search returns up to 25 clients and 25 documents by default. `client_limit` and
+`document_limit` each accept values from 0 to 100; setting either to 0 skips that result type.
 
 ## Search behavior
 
@@ -120,13 +121,14 @@ accelerates leading-wildcard `ILIKE` searches that a normal B-tree cannot serve 
 Document similarity search uses a partial HNSW cosine index over populated embeddings. HNSW
 provides much faster nearest-neighbor retrieval on large collections in exchange for
 approximate rather than guaranteed-perfect recall. The search candidate count starts at
-pgvector's default of 40 and increases with the requested result limit; strict iterative
+pgvector's default of 40 and increases with the requested document limit; strict iterative
 scanning continues when threshold filtering removes candidates.
 
 Results are grouped with clients before documents, then ordered by descending score within
 each group. This prioritizes the advisor's primary client lookup workflow and avoids treating
-trigram and vector scores as directly comparable measurements. The `limit` is applied after
-the results are merged and ordered.
+trigram and vector scores as directly comparable measurements. Client and document limits are
+applied independently, so the default response can contain up to 50 results. ILIKE and
+trigram matches share the client limit after deduplication.
 
 ## Document summary behavior
 
@@ -290,14 +292,14 @@ Linux/macOS:
 
 ```bash
 curl -H "X-API-Key: $API_KEY" \
-  "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
+  "http://127.0.0.1:8000/search?q=address%20proof&client_limit=25&document_limit=25"
 ```
 
 Windows PowerShell:
 
 ```powershell
 Invoke-RestMethod `
-  -Uri "http://127.0.0.1:8000/search?q=address%20proof&limit=25" `
+  -Uri "http://127.0.0.1:8000/search?q=address%20proof&client_limit=25&document_limit=25" `
   -Headers @{"X-API-Key"=$env:API_KEY}
 ```
 

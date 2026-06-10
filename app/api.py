@@ -27,8 +27,8 @@ from app.schemas import (
     SearchResult,
 )
 from app.search import (
-    DEFAULT_SEARCH_RESULT_LIMIT,
-    MAX_SEARCH_RESULT_LIMIT,
+    DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
     search_clients_ilike,
     search_clients_trgm,
     search_documents,
@@ -221,9 +221,11 @@ def reset_data(
         "trigram-only clients use their trigram score, and documents use cosine similarity. "
         "Results place clients before documents and sort each group by descending score. "
         "This keeps client lookup prominent and avoids directly comparing scores produced "
-        "by different retrieval methods. Document results include a summary only when one "
-        "has previously been generated through the summary endpoint; searching never "
-        "triggers summary generation."
+        "by different retrieval methods. Client and document limits are independent, so "
+        "the default response can contain up to 25 of each type. Setting either limit to "
+        "zero skips that search path. Document results include a summary only when one has "
+        "previously been generated through the summary endpoint; searching never triggers "
+        "summary generation."
     ),
 )
 def search(
@@ -236,14 +238,24 @@ def search(
             description="Text to match against client fields and document content.",
         ),
     ],
-    limit: Annotated[
+    client_limit: Annotated[
         int,
         Query(
-            ge=1,
-            le=MAX_SEARCH_RESULT_LIMIT,
-            description="Maximum number of merged results to return.",
+            ge=0,
+            le=MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
+            description="Maximum number of client results. Set to 0 to skip client search.",
         ),
-    ] = DEFAULT_SEARCH_RESULT_LIMIT,
+    ] = DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    document_limit: Annotated[
+        int,
+        Query(
+            ge=0,
+            le=MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
+            description=(
+                "Maximum number of document results. Set to 0 to skip document search."
+            ),
+        ),
+    ] = DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     db: Session = Depends(get_db),
 ) -> list[SearchResult]:
     query = q.strip()
@@ -253,41 +265,50 @@ def search(
             detail="Search query must not be blank",
         )
 
-    embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
-    query_embedding = generate_query_embedding(embedding_model, query)
+    client_results: list[ClientSearchResult] = []
+    if client_limit:
+        ilike_clients = search_clients_ilike(db, query, client_limit)
+        client_results = [
+            ClientSearchResult(
+                type="client",
+                score=1.0,
+                **ClientResponse.model_validate(client).model_dump(),
+            )
+            for client in ilike_clients
+        ]
+        ilike_client_ids = {client.id for client in ilike_clients}
+        client_results.extend(
+            ClientSearchResult(
+                type="client",
+                score=similarity,
+                **ClientResponse.model_validate(client).model_dump(),
+            )
+            for client, similarity in search_clients_trgm(db, query, client_limit)
+            if client.id not in ilike_client_ids
+        )
+        client_results.sort(key=lambda result: -result.score)
+        client_results = client_results[:client_limit]
 
-    ilike_clients = search_clients_ilike(db, query, limit)
-    client_results = [
-        ClientSearchResult(
-            type="client",
-            score=1.0,
-            **ClientResponse.model_validate(client).model_dump(),
-        )
-        for client in ilike_clients
-    ]
-    ilike_client_ids = {client.id for client in ilike_clients}
-    client_results.extend(
-        ClientSearchResult(
-            type="client",
-            score=similarity,
-            **ClientResponse.model_validate(client).model_dump(),
-        )
-        for client, similarity in search_clients_trgm(db, query, limit)
-        if client.id not in ilike_client_ids
-    )
-    document_results = [
-        DocumentSearchResult(
-            type="document",
-            score=similarity,
-            **DocumentResponse.model_validate(document).model_dump(),
-        )
-        for document, similarity in search_documents(db, query_embedding, limit)
-    ]
+    document_results: list[DocumentSearchResult] = []
+    if document_limit:
+        embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
+        query_embedding = generate_query_embedding(embedding_model, query)
+        document_results = [
+            DocumentSearchResult(
+                type="document",
+                score=similarity,
+                **DocumentResponse.model_validate(document).model_dump(),
+            )
+            for document, similarity in search_documents(
+                db,
+                query_embedding,
+                document_limit,
+            )
+        ]
+        document_results.sort(key=lambda result: -result.score)
+        document_results = document_results[:document_limit]
 
-    return sorted(
-        [*client_results, *document_results],
-        key=lambda result: (
-            0 if result.type == "client" else 1,
-            -result.score,
-        ),
-    )[:limit]
+    return [
+        *client_results,
+        *document_results,
+    ]

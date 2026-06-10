@@ -3,8 +3,8 @@ from sqlalchemy.orm import Session
 
 from app.models import Client, Document
 
-DEFAULT_SEARCH_RESULT_LIMIT = 25
-MAX_SEARCH_RESULT_LIMIT = 100
+DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE = 25
+MAX_SEARCH_RESULT_LIMIT_PER_TYPE = 100
 
 # Calibrated to retain "address proof" -> "utility bill" (~0.59) while rejecting
 # unrelated samples (<0.47). This should be tuned against representative production data.
