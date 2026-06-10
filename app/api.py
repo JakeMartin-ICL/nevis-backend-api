@@ -24,7 +24,8 @@ from app.schemas import (
 from app.search import (
     DEFAULT_SEARCH_RESULT_LIMIT,
     MAX_SEARCH_RESULT_LIMIT,
-    search_clients,
+    search_clients_ilike,
+    search_clients_trgm,
     search_documents,
 )
 
@@ -92,14 +93,25 @@ def search(
     embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
     query_embedding = generate_query_embedding(embedding_model, query)
 
+    ilike_clients = search_clients_ilike(db, query, limit)
     client_results = [
         ClientSearchResult(
             type="client",
             score=1.0,
             **ClientResponse.model_validate(client).model_dump(),
         )
-        for client in search_clients(db, query, limit)
+        for client in ilike_clients
     ]
+    ilike_client_ids = {client.id for client in ilike_clients}
+    client_results.extend(
+        ClientSearchResult(
+            type="client",
+            score=similarity,
+            **ClientResponse.model_validate(client).model_dump(),
+        )
+        for client, similarity in search_clients_trgm(db, query, limit)
+        if client.id not in ilike_client_ids
+    )
     document_results = [
         DocumentSearchResult(
             type="document",
@@ -111,6 +123,8 @@ def search(
 
     return sorted(
         [*client_results, *document_results],
-        key=lambda result: result.score,
-        reverse=True,
+        key=lambda result: (
+            0 if result.type == "client" else 1,
+            -result.score,
+        ),
     )[:limit]
