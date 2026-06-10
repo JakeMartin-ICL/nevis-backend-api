@@ -16,7 +16,45 @@ A FastAPI service for storing and searching wealth management clients and their 
 
 Document summaries are intentionally deferred.
 
-## Run locally
+## Run with Docker
+
+Requirements: Docker with Compose.
+
+The complete API and PostgreSQL stack starts with:
+
+```bash
+docker compose up --build -d
+```
+
+The image build installs the application and downloads the embedding model. Container
+startup then applies pending Alembic migrations before starting Uvicorn.
+
+Check the stack:
+
+```bash
+docker compose ps
+docker compose logs -f api
+```
+
+Open `http://127.0.0.1:8000/docs` for the generated API documentation.
+
+The defaults work without an `.env` file. For custom credentials, ports, or image name:
+
+```bash
+cp .env.example .env
+```
+
+On Windows PowerShell, use `Copy-Item .env.example .env`.
+
+Stop the stack without deleting PostgreSQL data:
+
+```bash
+docker compose down
+```
+
+## Run the API natively
+
+Use this workflow when developing the Python application outside its container.
 
 Requirements: Python 3.11+ and Docker.
 
@@ -44,12 +82,31 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs` for the generated API documentation.
-
-The first API startup downloads the embedding model from Hugging Face. Later startups use
-the local model cache.
+When running natively, the first API startup downloads the embedding model from Hugging
+Face. Later startups use the local model cache.
 
 Search returns 25 results by default. The `limit` query parameter accepts values up to 100.
+
+## Build and deploy the image
+
+Build and tag the API image for a registry:
+
+```bash
+docker build -t registry.example.com/nevis-backend-api:latest .
+docker push registry.example.com/nevis-backend-api:latest
+```
+
+On the server, set `API_IMAGE` in `.env` to that tag and start the stack:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Use a strong `POSTGRES_PASSWORD` in deployed environments. The Compose configuration binds
+PostgreSQL to server loopback only; the API is the externally published service.
+For an externally managed PostgreSQL instance, the migration role must be allowed to enable
+the `vector` and `pg_trgm` extensions, or those extensions must be installed in advance.
 
 ## Example requests
 
