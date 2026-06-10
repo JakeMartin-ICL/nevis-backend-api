@@ -37,3 +37,12 @@ def test_duplicate_client_email_returns_conflict(client: TestClient) -> None:
     assert response.status_code == 409
     assert response.json() == {"detail": "A client with this email already exists"}
 
+
+def test_create_client_rejects_missing_required_field(client: TestClient) -> None:
+    response = client.post(
+        "/clients",
+        json={"first_name": "John", "last_name": "Doe"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "email"]

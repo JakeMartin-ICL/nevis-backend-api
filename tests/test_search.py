@@ -1,5 +1,6 @@
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
@@ -154,6 +155,13 @@ def test_search_rejects_limit_over_100(client: TestClient) -> None:
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("limit", ["", "0"])
+def test_search_rejects_invalid_lower_limit(client: TestClient, limit: str) -> None:
+    response = client.get("/search", params={"q": "client", "limit": limit})
+
+    assert response.status_code == 422
+
+
 def test_document_search_uses_cosine_distance_and_threshold() -> None:
     statement = document_search_statement([0.0] * 384, DEFAULT_SEARCH_RESULT_LIMIT)
     compiled = statement.compile(dialect=postgresql.dialect())
@@ -246,7 +254,21 @@ def test_search_orders_clients_before_higher_scoring_documents(
     assert [result["score"] for result in response.json()] == [0.4, 0.9]
 
 
-def test_search_rejects_blank_query(client: TestClient) -> None:
-    response = client.get("/search", params={"q": "   "})
+def test_search_rejects_url_encoded_blank_query(client: TestClient) -> None:
+    response = client.get("/search?q=%20%20%20")
 
     assert response.status_code == 422
+
+
+def test_search_returns_empty_list_when_nothing_matches(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(api_module, "search_clients_ilike", lambda *_: [])
+    monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
+    monkeypatch.setattr(api_module, "search_documents", lambda *_: [])
+
+    response = client.get("/search", params={"q": "no matches"})
+
+    assert response.status_code == 200
+    assert response.json() == []

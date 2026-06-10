@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -66,3 +67,24 @@ def test_document_route_uses_specified_path_parameter_name(client: TestClient) -
     path_parameters = openapi_schema["paths"]["/clients/{id}/documents"]["post"]["parameters"]
 
     assert path_parameters[0]["name"] == "id"
+
+
+@pytest.mark.parametrize(
+    ("payload", "missing_field"),
+    [
+        ({"content": "Utility bill"}, "title"),
+        ({"title": "Address proof"}, "content"),
+    ],
+)
+def test_create_document_rejects_missing_required_field(
+    client: TestClient,
+    payload: dict[str, str],
+    missing_field: str,
+) -> None:
+    response = client.post(
+        f"/clients/{uuid.uuid4()}/documents",
+        json=payload,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", missing_field]
