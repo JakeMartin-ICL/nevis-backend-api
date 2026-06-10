@@ -77,11 +77,37 @@ def create_document(
     return document
 
 
-@router.get("/search", response_model=list[SearchResult])
+@router.get(
+    "/search",
+    response_model=list[SearchResult],
+    summary="Search clients and documents",
+    description=(
+        "Runs case-insensitive substring and trigram searches across client fields, plus "
+        "semantic vector search across document content. ILIKE client matches score 1.0; "
+        "trigram-only clients use their trigram score, and documents use cosine similarity. "
+        "Results place clients before documents and sort each group by descending score. "
+        "This keeps client lookup prominent and avoids directly comparing scores produced "
+        "by different retrieval methods."
+    ),
+)
 def search(
     request: Request,
-    q: Annotated[str, Query(min_length=1, max_length=200)],
-    limit: Annotated[int, Query(ge=1, le=MAX_SEARCH_RESULT_LIMIT)] = DEFAULT_SEARCH_RESULT_LIMIT,
+    q: Annotated[
+        str,
+        Query(
+            min_length=1,
+            max_length=200,
+            description="Text to match against client fields and document content.",
+        ),
+    ],
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=MAX_SEARCH_RESULT_LIMIT,
+            description="Maximum number of merged results to return.",
+        ),
+    ] = DEFAULT_SEARCH_RESULT_LIMIT,
     db: Session = Depends(get_db),
 ) -> list[SearchResult]:
     query = q.strip()

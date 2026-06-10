@@ -96,6 +96,22 @@ Face. Later startups use the local model cache.
 
 Search returns 25 results by default. The `limit` query parameter accepts values up to 100.
 
+## Search behavior
+
+Each search runs three retrieval strategies:
+
+1. Case-insensitive substring matching (`ILIKE`) across client email, first name, last name,
+   and description. These strong lexical matches receive a score of `1.0`.
+2. Trigram similarity (`pg_trgm`) across the same client fields, which catches partial or
+   misspelled names and email addresses. Clients already found by `ILIKE` are not duplicated.
+3. Cosine similarity over document-content embeddings, with a minimum similarity threshold
+   to exclude weak semantic matches.
+
+Results are grouped with clients before documents, then ordered by descending score within
+each group. This prioritizes the advisor's primary client lookup workflow and avoids treating
+trigram and vector scores as directly comparable measurements. The `limit` is applied after
+the results are merged and ordered.
+
 ## Build and deploy the image
 
 Build and tag the API image for a registry:
