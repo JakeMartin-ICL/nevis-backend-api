@@ -12,6 +12,7 @@ from app.search import (
     DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     DOCUMENT_SIMILARITY_THRESHOLD,
     MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
+    client_ilike_search_statement,
     client_trgm_search_statement,
     document_search_statement,
 )
@@ -267,6 +268,23 @@ def test_client_trgm_search_uses_similarity_and_threshold() -> None:
     assert "clients.description %% " in sql
 
 
+def test_client_ilike_search_orders_by_trigram_similarity() -> None:
+    statement = client_ilike_search_statement(
+        "nevis",
+        DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    )
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+
+    assert "greatest(" in sql
+    assert "similarity(clients.email" in sql
+    assert "similarity(clients.first_name" in sql
+    assert "similarity(clients.last_name" in sql
+    assert "similarity(coalesce(clients.description" in sql
+    assert "order by greatest(" in sql
+    assert "desc, clients.id" in sql
+
+
 def test_search_deduplicates_ilike_and_trigram_client_hits(
     client: TestClient,
     monkeypatch,
@@ -291,6 +309,43 @@ def test_search_deduplicates_ilike_and_trigram_client_hits(
     assert response.status_code == 200
     assert len(response.json()) == 1
     assert response.json()[0]["score"] == 1.0
+
+
+def test_search_preserves_trigram_order_for_ilike_clients(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    stronger_match = Client(
+        id=uuid.uuid4(),
+        first_name="Nevis",
+        last_name="Zulu",
+        email="nevis@example.com",
+        social_links=[],
+    )
+    weaker_match = Client(
+        id=uuid.uuid4(),
+        first_name="Alice",
+        last_name="Alpha",
+        email="alice@neviswealth.com",
+        social_links=[],
+    )
+    monkeypatch.setattr(
+        api_module,
+        "search_clients_ilike",
+        lambda *_: [stronger_match, weaker_match],
+    )
+    monkeypatch.setattr(api_module, "search_clients_trgm", lambda *_: [])
+
+    response = client.get(
+        "/search",
+        params={"q": "nevis", "document_limit": 0},
+    )
+
+    assert response.status_code == 200
+    assert [result["id"] for result in response.json()] == [
+        str(stronger_match.id),
+        str(weaker_match.id),
+    ]
 
 
 def test_search_orders_clients_before_higher_scoring_documents(

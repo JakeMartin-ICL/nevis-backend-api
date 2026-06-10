@@ -108,7 +108,8 @@ Search returns up to 25 clients and 25 documents by default. `client_limit` and
 Each search runs three retrieval strategies:
 
 1. Case-insensitive substring matching (`ILIKE`) across client email, first name, last name,
-   and description. These strong lexical matches receive a score of `1.0`.
+   and description. These strong lexical matches receive a score of `1.0` and are ordered by
+   their best per-field trigram similarity, so closer substring matches appear first.
 2. Trigram similarity (`pg_trgm`) across the same client fields, which catches partial or
    misspelled names and email addresses. Clients already found by `ILIKE` are not duplicated.
 3. Cosine similarity over document-content embeddings, with a minimum similarity threshold

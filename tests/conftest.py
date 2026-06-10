@@ -2,13 +2,14 @@
 
 import os
 from collections.abc import Generator
+from difflib import SequenceMatcher
 
 TEST_API_KEY = "test-api-key-that-is-at-least-32-characters-long"
 os.environ.setdefault("API_KEY", TEST_API_KEY)
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -48,6 +49,21 @@ def db_session() -> Generator[Session, None, None]:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+
+    @event.listens_for(engine, "connect")
+    def register_search_functions(dbapi_connection, _) -> None:
+        # Approximate PostgreSQL helpers closely enough to execute search SQL in SQLite tests.
+        dbapi_connection.create_function(
+            "similarity",
+            2,
+            lambda left, right: SequenceMatcher(
+                None,
+                (left or "").lower(),
+                (right or "").lower(),
+            ).ratio(),
+        )
+        dbapi_connection.create_function("greatest", -1, max)
+
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
 

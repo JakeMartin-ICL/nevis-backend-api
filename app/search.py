@@ -19,9 +19,20 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def search_clients_ilike(db: Session, query: str, limit: int) -> list[Client]:
+def _client_similarity(query: str):
+    # Use the best matching field so unrelated fields do not dilute a strong identity match.
+    return func.greatest(
+        func.similarity(Client.email, query),
+        func.similarity(Client.first_name, query),
+        func.similarity(Client.last_name, query),
+        func.similarity(func.coalesce(Client.description, ""), query),
+    )
+
+
+def client_ilike_search_statement(query: str, limit: int) -> Select[tuple[Client]]:
     pattern = f"%{_escape_like(query)}%"
-    statement = (
+    similarity = _client_similarity(query)
+    return (
         select(Client)
         .where(
             or_(
@@ -31,24 +42,20 @@ def search_clients_ilike(db: Session, query: str, limit: int) -> list[Client]:
                 Client.description.ilike(pattern, escape="\\"),
             )
         )
-        .order_by(Client.last_name, Client.first_name, Client.id)
+        .order_by(similarity.desc(), Client.id)
         .limit(limit)
     )
-    return list(db.scalars(statement))
+
+
+def search_clients_ilike(db: Session, query: str, limit: int) -> list[Client]:
+    return list(db.scalars(client_ilike_search_statement(query, limit)))
 
 
 def client_trgm_search_statement(
     query: str,
     limit: int,
 ) -> Select[tuple[Client, float]]:
-    # Greatest, rather than average. We don't want to penalise just because someone's
-    # email doesn't match their name.
-    similarity = func.greatest(
-        func.similarity(Client.email, query),
-        func.similarity(Client.first_name, query),
-        func.similarity(Client.last_name, query),
-        func.similarity(func.coalesce(Client.description, ""), query),
-    ).label("similarity")
+    similarity = _client_similarity(query).label("similarity")
     return (
         select(Client, similarity)
         .where(
