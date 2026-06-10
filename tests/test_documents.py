@@ -2,9 +2,18 @@ import uuid
 from datetime import datetime
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.embeddings import EMBEDDING_DIMENSIONS
+from app.models import Document
 
 
-def test_create_document_for_client(client: TestClient) -> None:
+def test_create_document_for_client(
+    client: TestClient,
+    db_session: Session,
+    embedding_model,
+) -> None:
     client_response = client.post(
         "/clients",
         json={
@@ -33,6 +42,13 @@ def test_create_document_for_client(client: TestClient) -> None:
         "content": "Utility bill dated May 2026",
         "created_at": created_at,
     }
+    assert embedding_model.calls == [("Utility bill dated May 2026", True)]
+
+    document = db_session.scalar(select(Document))
+    assert document is not None
+    assert document.embedding is not None
+    assert len(document.embedding) == EMBEDDING_DIMENSIONS
+    assert list(document.embedding) == [0.5] * EMBEDDING_DIMENSIONS
 
 
 def test_create_document_for_unknown_client_returns_not_found(client: TestClient) -> None:

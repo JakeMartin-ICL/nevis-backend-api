@@ -6,8 +6,31 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.main as main_module
 from app.database import Base, get_db
+from app.embeddings import EMBEDDING_DIMENSIONS
 from app.main import app
+
+
+class FakeVector(list[float]):
+    def tolist(self) -> list[float]:
+        return list(self)
+
+
+class FakeEmbeddingModel:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, bool]] = []
+
+    def encode(self, content: str, *, normalize_embeddings: bool) -> FakeVector:
+        self.calls.append((content, normalize_embeddings))
+        return FakeVector([0.5] * EMBEDDING_DIMENSIONS)
+
+
+@pytest.fixture
+def embedding_model(monkeypatch: pytest.MonkeyPatch) -> FakeEmbeddingModel:
+    model = FakeEmbeddingModel()
+    monkeypatch.setattr(main_module, "load_embedding_model", lambda: model)
+    return model
 
 
 @pytest.fixture
@@ -29,7 +52,10 @@ def db_session() -> Generator[Session, None, None]:
 
 
 @pytest.fixture
-def client(db_session: Session) -> Generator[TestClient, None, None]:
+def client(
+    db_session: Session,
+    embedding_model: FakeEmbeddingModel,
+) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
         yield db_session
 

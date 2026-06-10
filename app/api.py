@@ -1,10 +1,12 @@
 import uuid
+from typing import cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.embeddings import EmbeddingModel, generate_embedding
 from app.models import Client, Document
 from app.schemas import ClientCreate, ClientResponse, DocumentCreate, DocumentResponse
 
@@ -37,6 +39,7 @@ def create_client(payload: ClientCreate, db: Session = Depends(get_db)) -> Clien
 def create_document(
     id: uuid.UUID,
     payload: DocumentCreate,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> Document:
     if db.get(Client, id) is None:
@@ -45,7 +48,9 @@ def create_document(
             detail="Client not found",
         )
 
-    document = Document(client_id=id, **payload.model_dump())
+    embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
+    embedding = generate_embedding(embedding_model, payload.content)
+    document = Document(client_id=id, embedding=embedding, **payload.model_dump())
     db.add(document)
     db.commit()
     db.refresh(document)
