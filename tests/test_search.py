@@ -9,7 +9,6 @@ import app.api as api_module
 from app.embeddings import QUERY_INSTRUCTION
 from app.models import Client, Document
 from app.search import (
-    CLIENT_TRIGRAM_SIMILARITY_THRESHOLD,
     DEFAULT_SEARCH_RESULT_LIMIT,
     DOCUMENT_SIMILARITY_THRESHOLD,
     MAX_SEARCH_RESULT_LIMIT,
@@ -166,9 +165,11 @@ def test_search_rejects_invalid_lower_limit(client: TestClient, limit: str) -> N
 def test_document_search_uses_cosine_distance_and_threshold() -> None:
     statement = document_search_statement([0.0] * 384, DEFAULT_SEARCH_RESULT_LIMIT)
     compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
 
-    assert "<=>" in str(compiled)
-    assert DOCUMENT_SIMILARITY_THRESHOLD in compiled.params.values()
+    assert "<=>" in sql
+    assert "ORDER BY documents.embedding <=>" in sql
+    assert 1 - DOCUMENT_SIMILARITY_THRESHOLD in compiled.params.values()
 
 
 def test_client_trgm_search_uses_similarity_and_threshold() -> None:
@@ -181,7 +182,10 @@ def test_client_trgm_search_uses_similarity_and_threshold() -> None:
     assert "similarity(clients.first_name" in sql
     assert "similarity(clients.last_name" in sql
     assert "similarity(coalesce(clients.description" in sql
-    assert CLIENT_TRIGRAM_SIMILARITY_THRESHOLD in compiled.params.values()
+    assert "clients.email %% " in sql
+    assert "clients.first_name %% " in sql
+    assert "clients.last_name %% " in sql
+    assert "clients.description %% " in sql
 
 
 def test_search_deduplicates_ilike_and_trigram_client_hits(

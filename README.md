@@ -113,6 +113,16 @@ Each search runs three retrieval strategies:
 3. Cosine similarity over document-content embeddings, with a minimum similarity threshold
    to exclude weak semantic matches.
 
+Client substring and fuzzy searches use `pg_trgm` GIN indexes on each searched field. GIN is
+a good fit because these queries filter for all matches above a threshold, and it also
+accelerates leading-wildcard `ILIKE` searches that a normal B-tree cannot serve efficiently.
+
+Document similarity search uses a partial HNSW cosine index over populated embeddings. HNSW
+provides much faster nearest-neighbor retrieval on large collections in exchange for
+approximate rather than guaranteed-perfect recall. The search candidate count starts at
+pgvector's default of 40 and increases with the requested result limit; strict iterative
+scanning continues when threshold filtering removes candidates.
+
 Results are grouped with clients before documents, then ordered by descending score within
 each group. This prioritizes the advisor's primary client lookup workflow and avoids treating
 trigram and vector scores as directly comparable measurements. The `limit` is applied after
