@@ -20,6 +20,20 @@ Document summaries are intentionally deferred.
 
 Requirements: Python 3.11+ and Docker.
 
+### Linux/macOS
+
+```bash
+cp .env.example .env
+docker compose up -d db
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+### Windows PowerShell
+
 ```powershell
 Copy-Item .env.example .env
 docker compose up -d db
@@ -39,18 +53,107 @@ Search returns 25 results by default. The `limit` query parameter accepts values
 
 ## Example requests
 
+### Create a client
+
+Linux/macOS:
+
+```bash
+curl -X POST http://127.0.0.1:8000/clients \
+  -H "Content-Type: application/json" \
+  -d '{"first_name":"John","last_name":"Doe","email":"john.doe@neviswealth.com","description":"Long-standing client","social_links":[]}'
+```
+
+Windows PowerShell:
+
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/clients `
   -ContentType "application/json" `
   -Body '{"first_name":"John","last_name":"Doe","email":"john.doe@neviswealth.com","description":"Long-standing client","social_links":[]}'
 ```
 
-Use the returned client ID to create a document:
+Example response:
+
+```json
+{
+  "id": "f6c90ba2-70a2-44d8-a3c8-c12da735f190",
+  "first_name": "John",
+  "last_name": "Doe",
+  "email": "john.doe@neviswealth.com",
+  "description": "Long-standing client",
+  "social_links": []
+}
+```
+
+### Create a document
+
+Use the client ID returned above.
+
+Linux/macOS:
+
+```bash
+curl -X POST http://127.0.0.1:8000/clients/<client-id>/documents \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Address proof","content":"Utility bill dated May 2026"}'
+```
+
+Windows PowerShell:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/clients/<client-id>/documents `
   -ContentType "application/json" `
   -Body '{"title":"Address proof","content":"Utility bill dated May 2026"}'
+```
+
+Example response:
+
+```json
+{
+  "id": "284da350-f9a7-4977-86c1-da60c86d5442",
+  "client_id": "f6c90ba2-70a2-44d8-a3c8-c12da735f190",
+  "title": "Address proof",
+  "content": "Utility bill dated May 2026",
+  "created_at": "2026-06-10T12:00:00Z"
+}
+```
+
+### Search clients and documents
+
+Linux/macOS:
+
+```bash
+curl "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
+```
+
+Windows PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/search?q=address%20proof&limit=25"
+```
+
+Example response:
+
+```json
+[
+  {
+    "id": "f6c90ba2-70a2-44d8-a3c8-c12da735f190",
+    "first_name": "John",
+    "last_name": "Doe",
+    "email": "john.doe@neviswealth.com",
+    "description": "Address records",
+    "social_links": [],
+    "type": "client",
+    "score": 0.36
+  },
+  {
+    "id": "284da350-f9a7-4977-86c1-da60c86d5442",
+    "client_id": "f6c90ba2-70a2-44d8-a3c8-c12da735f190",
+    "title": "Address proof",
+    "content": "Utility bill dated May 2026",
+    "created_at": "2026-06-10T12:00:00Z",
+    "type": "document",
+    "score": 0.59
+  }
+]
 ```
 
 ## Tests
