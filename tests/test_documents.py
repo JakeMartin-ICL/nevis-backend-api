@@ -48,10 +48,14 @@ def test_create_document_for_client(
         "summary": None,
         "created_at": created_at,
     }
-    assert embedding_model.calls == [(["Utility bill dated May 2026"], True)]
+    assert embedding_model.calls == [
+        (["Address proof", "Utility bill dated May 2026"], True)
+    ]
 
     document = db_session.scalar(select(Document))
     assert document is not None
+    assert document.title_embedding is not None
+    assert list(document.title_embedding) == [0.5] * EMBEDDING_DIMENSIONS
     chunk = db_session.scalar(select(DocumentChunk))
     assert chunk is not None
     assert chunk.document_id == document.id
@@ -96,7 +100,9 @@ def test_create_long_document_generates_overlapping_chunks(
     )
     assert len(chunks[0].content.split()) == DOCUMENT_CHUNK_TOKEN_LIMIT
     assert chunks[-1].content.endswith("word800")
-    assert embedding_model.calls == [([chunk.content for chunk in chunks], True)]
+    assert embedding_model.calls == [
+        (["Long report", *[chunk.content for chunk in chunks]], True)
+    ]
 
 
 def test_create_document_for_unknown_client_returns_not_found(client: TestClient) -> None:

@@ -10,7 +10,7 @@ from app.config import Settings, get_settings
 from app.database import get_db
 from app.embeddings import (
     EmbeddingModel,
-    generate_document_chunk_embeddings,
+    generate_document_embeddings,
     generate_query_embedding,
 )
 from app.models import Client, Document, DocumentChunk
@@ -98,8 +98,9 @@ def delete_client(id: uuid.UUID, db: Session = Depends(get_db)) -> Response:
     response_model=DocumentResponse,
     status_code=status.HTTP_201_CREATED,
     description=(
-        "Stores the document and creates overlapping token-based passage embeddings. "
-        "Chunking prevents long content from being silently truncated by the embedding model."
+        "Stores the document and creates a title embedding plus overlapping token-based "
+        "passage embeddings. Chunking prevents long content from being silently truncated "
+        "by the embedding model."
     ),
 )
 def create_document(
@@ -115,9 +116,14 @@ def create_document(
         )
 
     embedding_model = cast(EmbeddingModel, request.app.state.embedding_model)
-    embedded_chunks = generate_document_chunk_embeddings(embedding_model, payload.content)
+    title_embedding, embedded_chunks = generate_document_embeddings(
+        embedding_model,
+        payload.title,
+        payload.content,
+    )
     document = Document(
         client_id=id,
+        title_embedding=title_embedding,
         chunks=[
             DocumentChunk(position=position, content=content, embedding=embedding)
             for position, (content, embedding) in enumerate(embedded_chunks)
@@ -270,9 +276,10 @@ def reset_data(
     summary="Search clients and documents",
     description=(
         "Runs case-insensitive substring and trigram searches across client fields, plus "
-        "semantic vector search across document-content chunks. Each document appears once, "
-        "scored by its strongest matching chunk. ILIKE client matches score 1.0; trigram-only "
-        "clients use their trigram score, and documents use cosine similarity. "
+        "semantic vector search across document titles and content chunks. Each document "
+        "appears once, scored by its strongest matching title or chunk. ILIKE client matches "
+        "score 1.0; trigram-only clients use their trigram score, and documents use cosine "
+        "similarity. "
         "Results place clients before documents and sort each group by descending score. "
         "This keeps client lookup prominent and avoids directly comparing scores produced "
         "by different retrieval methods. Client and document limits are independent, so "

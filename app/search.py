@@ -6,8 +6,8 @@ from app.models import Client, Document, DocumentChunk
 DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE = 25
 MAX_SEARCH_RESULT_LIMIT_PER_TYPE = 100
 
-# Calibrated to retain "address proof" -> "utility bill" (~0.59) while rejecting
-# unrelated samples (<0.47). This should be tuned against representative production data.
+# Applied independently to title and passage vectors. The strongest matching vector becomes
+# the document score; tune this against a representative labelled dataset in production.
 DOCUMENT_SIMILARITY_THRESHOLD = 0.55
 # Slightly below PostgreSQL's default so common short-name omissions such as
 # "Jon" -> "John" (similarity ~0.286) remain discoverable without admitting
@@ -16,8 +16,8 @@ CLIENT_TRIGRAM_SIMILARITY_THRESHOLD = 0.25
 # pgvector defaults hnsw.ef_search to 40. Keep at least that candidate pool, while
 # increasing it for larger requested result sets to reduce the chance of missed neighbors.
 PGVECTOR_DEFAULT_HNSW_EF_SEARCH = 40
-DOCUMENT_CHUNK_CANDIDATE_MULTIPLIER = 5
-MAX_DOCUMENT_CHUNK_CANDIDATES = 500
+DOCUMENT_VECTOR_CANDIDATE_MULTIPLIER = 5
+MAX_DOCUMENT_VECTOR_CANDIDATES = 500
 
 
 def _escape_like(value: str) -> str:
@@ -89,7 +89,24 @@ def search_clients_trgm(
     return [(client, float(similarity)) for client, similarity in rows]
 
 
-def document_search_statement(
+def title_document_search_statement(
+    query_embedding: list[float],
+    candidate_limit: int,
+) -> Select[tuple[Document, float]]:
+    distance = Document.title_embedding.cosine_distance(query_embedding)
+    similarity = (1 - distance).label("similarity")
+    return (
+        select(Document, similarity)
+        .where(
+            Document.title_embedding.is_not(None),
+            distance <= 1 - DOCUMENT_SIMILARITY_THRESHOLD,
+        )
+        .order_by(distance)
+        .limit(candidate_limit)
+    )
+
+
+def chunk_document_search_statement(
     query_embedding: list[float],
     candidate_limit: int,
 ) -> Select[tuple[Document, float]]:
@@ -112,8 +129,8 @@ def search_documents(
     limit: int,
 ) -> list[tuple[Document, float]]:
     candidate_limit = min(
-        max(limit * DOCUMENT_CHUNK_CANDIDATE_MULTIPLIER, PGVECTOR_DEFAULT_HNSW_EF_SEARCH),
-        MAX_DOCUMENT_CHUNK_CANDIDATES,
+        max(limit * DOCUMENT_VECTOR_CANDIDATE_MULTIPLIER, PGVECTOR_DEFAULT_HNSW_EF_SEARCH),
+        MAX_DOCUMENT_VECTOR_CANDIDATES,
     )
     db.execute(
         text("SELECT set_config('hnsw.ef_search', :ef_search, true)"),
@@ -122,16 +139,22 @@ def search_documents(
     # Distance filtering happens after an approximate scan; strict iterative scans continue
     # searching when needed while preserving exact distance order.
     db.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
-    rows = db.execute(document_search_statement(query_embedding, candidate_limit))
+    title_rows = db.execute(
+        title_document_search_statement(query_embedding, candidate_limit)
+    )
+    chunk_rows = db.execute(
+        chunk_document_search_statement(query_embedding, candidate_limit)
+    )
 
-    # Multiple matching chunks from one document collapse to its strongest passage score.
-    results: list[tuple[Document, float]] = []
-    seen_document_ids: set = set()
-    for document, similarity in rows:
-        if document.id in seen_document_ids:
-            continue
-        seen_document_ids.add(document.id)
-        results.append((document, float(similarity)))
-        if len(results) == limit:
-            break
-    return results
+    # Title and passage hits collapse to one document using the strongest vector score.
+    results_by_document = {}
+    for document, similarity in [*title_rows, *chunk_rows]:
+        score = float(similarity)
+        current = results_by_document.get(document.id)
+        if current is None or score > current[1]:
+            results_by_document[document.id] = (document, score)
+
+    return sorted(
+        results_by_document.values(),
+        key=lambda result: (-result[1], result[0].id),
+    )[:limit]

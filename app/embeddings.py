@@ -74,17 +74,18 @@ def chunk_document_content(model: EmbeddingModel, content: str) -> list[str]:
     return chunks
 
 
-def generate_document_chunk_embeddings(
+def generate_document_embeddings(
     model: EmbeddingModel,
+    title: str,
     content: str,
-) -> list[tuple[str, list[float]]]:
+) -> tuple[list[float], list[tuple[str, list[float]]]]:
     chunks = chunk_document_content(model, content)
-    # Encoding the passage chunks together lets SentenceTransformers batch the inference.
+    # Encode the title and passage chunks together so ingestion uses one batched model call.
     embeddings = cast(
         list[list[float]],
-        model.encode(chunks, normalize_embeddings=True).tolist(),
+        model.encode([title, *chunks], normalize_embeddings=True).tolist(),
     )
-    return list(zip(chunks, embeddings, strict=True))
+    return embeddings[0], list(zip(chunks, embeddings[1:], strict=True))
 
 
 def generate_query_embedding(model: EmbeddingModel, query: str) -> list[float]:

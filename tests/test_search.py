@@ -12,9 +12,10 @@ from app.search import (
     DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     DOCUMENT_SIMILARITY_THRESHOLD,
     MAX_SEARCH_RESULT_LIMIT_PER_TYPE,
+    chunk_document_search_statement,
     client_ilike_search_statement,
     client_trgm_search_statement,
-    document_search_statement,
+    title_document_search_statement,
 )
 
 
@@ -135,6 +136,7 @@ def test_search_uses_postgres_vector_cosine_similarity(
         id=uuid.uuid4(),
         client_id=owner.id,
         title="Address evidence",
+        title_embedding=[1.0] + [0.0] * 383,
         content="Utility bill dated May 2026",
         chunks=[
             DocumentChunk(
@@ -174,6 +176,7 @@ def test_search_returns_document_once_using_its_best_matching_chunk(
         id=uuid.uuid4(),
         client_id=owner.id,
         title="Long financial report",
+        title_embedding=[0.5] * 384,
         content="Opening material followed by address evidence near the end.",
         chunks=[
             DocumentChunk(
@@ -377,8 +380,8 @@ def test_search_can_skip_both_result_types(
     assert embedding_model.calls == []
 
 
-def test_document_search_uses_cosine_distance_and_threshold() -> None:
-    statement = document_search_statement(
+def test_document_chunk_search_uses_cosine_distance_and_threshold() -> None:
+    statement = chunk_document_search_statement(
         [0.0] * 384,
         DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     )
@@ -388,6 +391,20 @@ def test_document_search_uses_cosine_distance_and_threshold() -> None:
     assert "<=>" in sql
     assert "JOIN document_chunks" in sql
     assert "ORDER BY document_chunks.embedding <=>" in sql
+    assert 1 - DOCUMENT_SIMILARITY_THRESHOLD in compiled.params.values()
+
+
+def test_document_title_search_uses_cosine_distance_and_threshold() -> None:
+    statement = title_document_search_statement(
+        [0.0] * 384,
+        DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
+    )
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+
+    assert "<=>" in sql
+    assert "documents.title_embedding IS NOT NULL" in sql
+    assert "ORDER BY documents.title_embedding <=>" in sql
     assert 1 - DOCUMENT_SIMILARITY_THRESHOLD in compiled.params.values()
 
 

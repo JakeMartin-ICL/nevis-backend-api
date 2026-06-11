@@ -13,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -66,6 +67,15 @@ class Client(Base):
 
 class Document(Base):
     __tablename__ = "documents"
+    __table_args__ = (
+        Index(
+            "ix_documents_title_embedding_hnsw",
+            "title_embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"title_embedding": "vector_cosine_ops"},
+            postgresql_where=text("title_embedding IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     client_id: Mapped[uuid.UUID] = mapped_column(
@@ -73,6 +83,11 @@ class Document(Base):
         index=True,
     )
     title: Mapped[str] = mapped_column(String(255))
+    # Nullable so documents created before title search was introduced remain readable.
+    title_embedding: Mapped[list[float] | None] = mapped_column(
+        VECTOR(EMBEDDING_DIMENSIONS),
+        nullable=True,
+    )
     content: Mapped[str] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
