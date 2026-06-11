@@ -119,6 +119,13 @@ Client substring and fuzzy searches use `pg_trgm` GIN indexes on each searched f
 a good fit because these queries filter for all matches above a threshold, and it also
 accelerates leading-wildcard `ILIKE` searches that a normal B-tree cannot serve efficiently.
 
+Very short queries are intentionally supported, including two-character names such as `Jo`
+or `Li`. The performance concern is specifically the ordering of `ILIKE` results: a broad
+query such as `a` may produce a large substring-match candidate set, after which PostgreSQL
+calculates trigram similarity for those candidates and sorts them. If production metrics 
+showed this becoming expensive, the next step would be either a minimum query length or 
+dedicated exact/prefix/substring ranking tiers for short queries.
+
 Document similarity search uses a partial HNSW cosine index over populated embeddings. HNSW
 provides much faster nearest-neighbor retrieval on large collections in exchange for
 approximate rather than guaranteed-perfect recall. The search candidate count starts at
