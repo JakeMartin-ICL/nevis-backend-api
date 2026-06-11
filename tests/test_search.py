@@ -171,6 +171,36 @@ def test_search_accepts_a_smaller_client_limit(client: TestClient, monkeypatch) 
     assert len(response.json()) == 2
 
 
+def test_search_skips_trigram_when_ilike_fills_client_limit(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    clients = [
+        Client(
+            id=uuid.uuid4(),
+            first_name=f"Client{i}",
+            last_name="Result",
+            email=f"client{i}@example.com",
+            social_links=[],
+        )
+        for i in range(2)
+    ]
+    monkeypatch.setattr(api_module, "search_clients_ilike", lambda *_: clients)
+
+    def fail_if_called(*_):
+        raise AssertionError("trigram search should be skipped")
+
+    monkeypatch.setattr(api_module, "search_clients_trgm", fail_if_called)
+
+    response = client.get(
+        "/search",
+        params={"q": "client", "client_limit": 2, "document_limit": 0},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+
 def test_search_accepts_client_limit_up_to_100(client: TestClient, monkeypatch) -> None:
     clients = [
         Client(

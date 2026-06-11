@@ -111,7 +111,8 @@ Each search runs three retrieval strategies:
    and description. These strong lexical matches receive a score of `1.0` and are ordered by
    their best per-field trigram similarity, so closer substring matches appear first.
 2. Trigram similarity (`pg_trgm`) across the same client fields, which catches partial or
-   misspelled names and email addresses. Clients already found by `ILIKE` are not duplicated.
+   misspelled names and email addresses. Clients already found by `ILIKE` are not duplicated,
+   and this second query is skipped when ILIKE has already filled the client limit.
 3. Cosine similarity over document-content embeddings, with a minimum similarity threshold
    to exclude weak semantic matches.
 

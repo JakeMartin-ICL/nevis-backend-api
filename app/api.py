@@ -277,15 +277,16 @@ def search(
             for client in ilike_clients
         ]
         ilike_client_ids = {client.id for client in ilike_clients}
-        client_results.extend(
-            ClientSearchResult(
-                type="client",
-                score=similarity,
-                **ClientResponse.model_validate(client).model_dump(),
+        if len(ilike_clients) < client_limit:
+            client_results.extend(
+                ClientSearchResult(
+                    type="client",
+                    score=similarity,
+                    **ClientResponse.model_validate(client).model_dump(),
+                )
+                for client, similarity in search_clients_trgm(db, query, client_limit)
+                if client.id not in ilike_client_ids
             )
-            for client, similarity in search_clients_trgm(db, query, client_limit)
-            if client.id not in ilike_client_ids
-        )
         client_results.sort(key=lambda result: -result.score)
         client_results = client_results[:client_limit]
 
