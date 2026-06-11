@@ -157,6 +157,10 @@ document. Later requests return that cached value without another LLM call. Sear
 generate summaries: a document result contains its cached summary when one already exists,
 or `null` when the summary endpoint has not yet been called.
 
+Provider timeouts and rate limits return `503`, while authentication failures and unusable
+provider responses return `502`. Empty summaries are never cached. A database persistence
+failure rolls back the transaction before returning `500`.
+
 ## Data deletion
 
 Deletion endpoints are intended only for disposable test environments and are disabled by

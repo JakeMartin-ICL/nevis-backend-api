@@ -3,7 +3,7 @@ from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import delete
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -34,7 +34,14 @@ from app.search import (
     search_documents,
 )
 from app.security import require_api_key
-from app.summaries import get_summary_provider
+from app.summaries import (
+    SummaryProviderAuthenticationError,
+    SummaryProviderError,
+    SummaryProviderResponseError,
+    SummaryProviderUnavailableError,
+    get_summary_provider,
+    validate_summary,
+)
 
 router = APIRouter(dependencies=[Depends(require_api_key)])
 
@@ -146,6 +153,11 @@ def delete_document(id: uuid.UUID, db: Session = Depends(get_db)) -> Response:
     "/documents/{id}/summary",
     response_model=DocumentSummaryResponse,
     summary="Get or generate a document summary",
+    responses={
+        404: {"description": "Document not found"},
+        502: {"description": "Summary provider returned an error or unusable response"},
+        503: {"description": "Summary provider is unavailable or not configured"},
+    },
     description=(
         "Returns the document's cached summary when available. Otherwise, generates a "
         "summary using the configured LLM provider, stores it on the document, and returns "
@@ -174,8 +186,38 @@ def get_document_summary(
             detail="No LLM provider configured",
         )
 
-    document.summary = provider.summarise(document.content)
-    db.commit()
+    try:
+        summary = validate_summary(provider.summarise(document.content))
+    except SummaryProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Summary provider temporarily unavailable",
+        ) from exc
+    except SummaryProviderAuthenticationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Summary provider authentication failed",
+        ) from exc
+    except SummaryProviderResponseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Summary provider returned an empty response",
+        ) from exc
+    except SummaryProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Summary provider request failed",
+        ) from exc
+
+    document.summary = summary
+    try:
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist document summary",
+        ) from exc
     return DocumentSummaryResponse(summary=document.summary)
 
 

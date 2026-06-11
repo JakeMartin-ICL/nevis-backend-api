@@ -1,8 +1,12 @@
 import uuid
 from types import SimpleNamespace
 
+import anthropic
+import httpx
+import openai
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import app.api as api_module
@@ -13,6 +17,10 @@ from app.summaries import (
     OPENAI_SUMMARY_MODEL,
     AnthropicSummaryProvider,
     OpenAISummaryProvider,
+    SummaryProviderAuthenticationError,
+    SummaryProviderError,
+    SummaryProviderResponseError,
+    SummaryProviderUnavailableError,
 )
 
 
@@ -24,6 +32,33 @@ class FakeSummaryProvider:
     def summarise(self, content: str) -> str:
         self.calls.append(content)
         return self.summary
+
+
+class FailingSummaryProvider:
+    def __init__(self, error: SummaryProviderError) -> None:
+        self.error = error
+
+    def summarise(self, content: str) -> str:
+        del content
+        raise self.error
+
+
+def failing_client(api_name: str, error: Exception) -> SimpleNamespace:
+    def create(**kwargs):
+        del kwargs
+        raise error
+
+    return SimpleNamespace(**{api_name: SimpleNamespace(create=create)})
+
+
+def timeout_error(error_type):
+    return error_type(httpx.Request("POST", "https://provider.example"))
+
+
+def status_error(error_type, status_code: int):
+    request = httpx.Request("POST", "https://provider.example")
+    response = httpx.Response(status_code, request=request)
+    return error_type("Provider error", response=response, body=None)
 
 
 def add_document(db_session: Session, *, summary: str | None = None) -> Document:
@@ -103,6 +138,99 @@ def test_summary_returns_cached_value_without_calling_provider(
     assert response.json() == {"summary": "Previously generated summary."}
 
 
+@pytest.mark.parametrize(
+    ("error", "status_code", "detail"),
+    [
+        (
+            SummaryProviderUnavailableError(),
+            503,
+            "Summary provider temporarily unavailable",
+        ),
+        (
+            SummaryProviderAuthenticationError(),
+            502,
+            "Summary provider authentication failed",
+        ),
+        (
+            SummaryProviderError(),
+            502,
+            "Summary provider request failed",
+        ),
+    ],
+)
+def test_summary_maps_provider_failures_to_http_responses(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+    error: SummaryProviderError,
+    status_code: int,
+    detail: str,
+) -> None:
+    document = add_document(db_session)
+    monkeypatch.setattr(
+        api_module,
+        "get_summary_provider",
+        lambda: FailingSummaryProvider(error),
+    )
+
+    response = client.get(f"/documents/{document.id}/summary")
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": detail}
+    db_session.refresh(document)
+    assert document.summary is None
+
+
+def test_summary_rejects_empty_provider_output(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    document = add_document(db_session)
+    monkeypatch.setattr(
+        api_module,
+        "get_summary_provider",
+        lambda: FakeSummaryProvider("   "),
+    )
+
+    response = client.get(f"/documents/{document.id}/summary")
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Summary provider returned an empty response"}
+    db_session.refresh(document)
+    assert document.summary is None
+
+
+def test_summary_rolls_back_when_persistence_fails(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    document = add_document(db_session)
+    provider = FakeSummaryProvider("Generated summary.")
+    rollback_calls: list[Session] = []
+    original_rollback = Session.rollback
+
+    def fail_commit(session: Session) -> None:
+        raise SQLAlchemyError("Database unavailable")
+
+    def track_rollback(session: Session) -> None:
+        rollback_calls.append(session)
+        original_rollback(session)
+
+    monkeypatch.setattr(api_module, "get_summary_provider", lambda: provider)
+    monkeypatch.setattr(Session, "commit", fail_commit)
+    monkeypatch.setattr(Session, "rollback", track_rollback)
+
+    response = client.get(f"/documents/{document.id}/summary")
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Failed to persist document summary"}
+    assert len(rollback_calls) == 1
+    db_session.refresh(document)
+    assert document.summary is None
+
+
 def test_openai_provider_uses_low_cost_model_and_returns_text() -> None:
     request: dict = {}
     response = SimpleNamespace(output_text=" Concise summary. ")
@@ -142,6 +270,89 @@ def test_anthropic_provider_uses_low_cost_model_and_returns_text() -> None:
     assert request["model"] == ANTHROPIC_SUMMARY_MODEL
     assert request["messages"] == [{"role": "user", "content": "Document content"}]
     assert request["max_tokens"] == 200
+
+
+@pytest.mark.parametrize(
+    ("provider_type", "api_name", "error", "expected_error"),
+    [
+        (
+            OpenAISummaryProvider,
+            "responses",
+            timeout_error(openai.APITimeoutError),
+            SummaryProviderUnavailableError,
+        ),
+        (
+            OpenAISummaryProvider,
+            "responses",
+            status_error(openai.RateLimitError, 429),
+            SummaryProviderUnavailableError,
+        ),
+        (
+            OpenAISummaryProvider,
+            "responses",
+            status_error(openai.AuthenticationError, 401),
+            SummaryProviderAuthenticationError,
+        ),
+        (
+            AnthropicSummaryProvider,
+            "messages",
+            timeout_error(anthropic.APITimeoutError),
+            SummaryProviderUnavailableError,
+        ),
+        (
+            AnthropicSummaryProvider,
+            "messages",
+            status_error(anthropic.RateLimitError, 429),
+            SummaryProviderUnavailableError,
+        ),
+        (
+            AnthropicSummaryProvider,
+            "messages",
+            status_error(anthropic.AuthenticationError, 401),
+            SummaryProviderAuthenticationError,
+        ),
+    ],
+)
+def test_summary_providers_translate_sdk_errors(
+    provider_type,
+    api_name: str,
+    error: Exception,
+    expected_error: type[SummaryProviderError],
+) -> None:
+    provider = provider_type("unused", client=failing_client(api_name, error))
+
+    with pytest.raises(expected_error):
+        provider.summarise("Document content")
+
+
+@pytest.mark.parametrize(
+    ("provider",),
+    [
+        (
+            OpenAISummaryProvider(
+                "unused",
+                client=SimpleNamespace(
+                    responses=SimpleNamespace(
+                        create=lambda **kwargs: SimpleNamespace(output_text="  ")
+                    )
+                ),
+            ),
+        ),
+        (
+            AnthropicSummaryProvider(
+                "unused",
+                client=SimpleNamespace(
+                    messages=SimpleNamespace(
+                        create=lambda **kwargs: SimpleNamespace(content=[])
+                    )
+                ),
+            ),
+        ),
+    ],
+)
+def test_summary_providers_reject_empty_responses(provider) -> None:
+    with pytest.raises(SummaryProviderResponseError):
+        provider.summarise("Document content")
 
 
 @pytest.mark.parametrize(
