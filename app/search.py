@@ -9,7 +9,10 @@ MAX_SEARCH_RESULT_LIMIT_PER_TYPE = 100
 # Calibrated to retain "address proof" -> "utility bill" (~0.59) while rejecting
 # unrelated samples (<0.47). This should be tuned against representative production data.
 DOCUMENT_SIMILARITY_THRESHOLD = 0.55
-CLIENT_TRIGRAM_SIMILARITY_THRESHOLD = 0.3
+# Slightly below PostgreSQL's default so common short-name omissions such as
+# "Jon" -> "John" (similarity ~0.286) remain discoverable without admitting
+# substantially weaker matches such as "Jon" -> "Jordan" (~0.222).
+CLIENT_TRIGRAM_SIMILARITY_THRESHOLD = 0.25
 # pgvector defaults hnsw.ef_search to 40. Keep at least that candidate pool, while
 # increasing it for larger requested result sets to reduce the chance of missed neighbors.
 PGVECTOR_DEFAULT_HNSW_EF_SEARCH = 40

@@ -111,13 +111,13 @@ def test_search_uses_postgres_trigram_matching(
 
     response = client.get(
         "/search",
-        params={"q": "Johnn", "client_limit": 5, "document_limit": 0},
+        params={"q": "Jon", "client_limit": 5, "document_limit": 0},
     )
 
     assert response.status_code == 200
     assert response.json()[0]["id"] == str(matched_client.id)
     assert response.json()[0]["type"] == "client"
-    assert 0.3 <= response.json()[0]["score"] < 1.0
+    assert 0.25 <= response.json()[0]["score"] < 1.0
 
 
 def test_search_uses_postgres_vector_cosine_similarity(
