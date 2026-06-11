@@ -1,21 +1,23 @@
 # ruff: noqa: E402
 
 import os
+import subprocess
+import sys
 from collections.abc import Generator
-from difflib import SequenceMatcher
 
 TEST_API_KEY = "test-api-key-that-is-at-least-32-characters-long"
 os.environ.setdefault("API_KEY", TEST_API_KEY)
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from testcontainers.postgres import PostgresContainer
 
 import app.main as main_module
 from app.config import Settings, get_settings
-from app.database import Base, get_db
+from app.database import get_db
 from app.embeddings import EMBEDDING_DIMENSIONS
 from app.main import app
 
@@ -41,46 +43,62 @@ def embedding_model(monkeypatch: pytest.MonkeyPatch) -> FakeEmbeddingModel:
     return model
 
 
-@pytest.fixture
-def db_session() -> Generator[Session, None, None]:
-    # Share one in-memory SQLite connection across TestClient threads for fast, isolated API tests.
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine, "connect")
-    def register_search_functions(dbapi_connection, _) -> None:
-        # Approximate PostgreSQL helpers closely enough to execute search SQL in SQLite tests.
-        dbapi_connection.create_function(
-            "similarity",
-            2,
-            lambda left, right: SequenceMatcher(
-                None,
-                (left or "").lower(),
-                (right or "").lower(),
-            ).ratio(),
+@pytest.fixture(scope="session")
+def postgres_url() -> Generator[str, None, None]:
+    with PostgresContainer(
+        image="pgvector/pgvector:0.8.2-pg17-trixie",
+        username="postgres",
+        password="postgres",
+        dbname="nevis_test",
+        driver="psycopg",
+    ) as postgres:
+        database_url = postgres.get_connection_url()
+        migration_env = {
+            **os.environ,
+            "DATABASE_URL": database_url,
+            "API_KEY": TEST_API_KEY,
+        }
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            check=True,
+            env=migration_env,
         )
-        dbapi_connection.create_function("greatest", -1, max)
+        yield database_url
 
-    Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
 
-    with session_factory() as session:
+@pytest.fixture(scope="session")
+def postgres_engine(postgres_url: str) -> Generator[Engine, None, None]:
+    engine = create_engine(postgres_url, pool_pre_ping=True)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def test_session_factory(postgres_engine: Engine) -> sessionmaker[Session]:
+    return sessionmaker(bind=postgres_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def db_session(
+    postgres_engine: Engine,
+    test_session_factory: sessionmaker[Session],
+) -> Generator[Session, None, None]:
+    with test_session_factory() as session:
         yield session
 
-    Base.metadata.drop_all(engine)
-    engine.dispose()
+    with postgres_engine.begin() as connection:
+        connection.execute(text("TRUNCATE TABLE documents, clients RESTART IDENTITY CASCADE"))
 
 
 @pytest.fixture
 def client(
     db_session: Session,
+    test_session_factory: sessionmaker[Session],
     embedding_model: FakeEmbeddingModel,
 ) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
-        yield db_session
+        with test_session_factory() as session:
+            yield session
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app, headers={"X-API-Key": TEST_API_KEY}) as test_client:
@@ -92,7 +110,7 @@ def client(
 def data_reset_client(client: TestClient) -> Generator[TestClient, None, None]:
     settings = Settings(
         api_key=TEST_API_KEY,
-        database_url="sqlite://",
+        database_url="postgresql+psycopg://unused",
         enable_test_deletion=True,
     )
     app.dependency_overrides[get_settings] = lambda: settings

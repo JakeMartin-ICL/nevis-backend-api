@@ -95,6 +95,65 @@ def test_search_returns_document_with_similarity_score(
     assert embedding_model.calls == [(QUERY_INSTRUCTION + "address proof", True)]
 
 
+def test_search_uses_postgres_trigram_matching(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    matched_client = Client(
+        id=uuid.uuid4(),
+        first_name="John",
+        last_name="Doe",
+        email="john@example.com",
+        social_links=[],
+    )
+    db_session.add(matched_client)
+    db_session.commit()
+
+    response = client.get(
+        "/search",
+        params={"q": "Johnn", "client_limit": 5, "document_limit": 0},
+    )
+
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == str(matched_client.id)
+    assert response.json()[0]["type"] == "client"
+    assert 0.3 <= response.json()[0]["score"] < 1.0
+
+
+def test_search_uses_postgres_vector_cosine_similarity(
+    client: TestClient,
+    db_session: Session,
+    embedding_model,
+) -> None:
+    owner = Client(
+        id=uuid.uuid4(),
+        first_name="John",
+        last_name="Doe",
+        email="john@example.com",
+        social_links=[],
+    )
+    document = Document(
+        id=uuid.uuid4(),
+        client_id=owner.id,
+        title="Address evidence",
+        content="Utility bill dated May 2026",
+        embedding=[0.5] * 384,
+    )
+    db_session.add_all([owner, document])
+    db_session.commit()
+
+    response = client.get(
+        "/search",
+        params={"q": "address proof", "client_limit": 0, "document_limit": 5},
+    )
+
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == str(document.id)
+    assert response.json()[0]["type"] == "document"
+    assert response.json()[0]["score"] == pytest.approx(1.0)
+    assert embedding_model.calls == [(QUERY_INSTRUCTION + "address proof", True)]
+
+
 def test_search_defaults_to_25_results_per_type(
     client: TestClient,
     db_session: Session,

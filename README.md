@@ -17,7 +17,7 @@ A FastAPI service for storing and searching wealth management clients and their 
 - Optional `DELETE /admin/data` test-data reset
 - `GET /search?q=...&client_limit=25&document_limit=25`
 - Pydantic request and response schemas
-- API tests using an isolated SQLite database
+- API tests using disposable PostgreSQL with pgvector and pg_trgm
 
 ## Run with Docker
 
@@ -340,6 +340,9 @@ Example response:
 ```
 
 ## Tests
+
+Docker must be running. The test suite starts a disposable pgvector PostgreSQL container,
+applies the full Alembic migration chain, and removes the container when the session ends.
 
 ```powershell
 pytest
