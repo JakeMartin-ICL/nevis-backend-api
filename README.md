@@ -204,7 +204,9 @@ the `vector` and `pg_trgm` extensions, or those extensions must be installed in 
 
 All business endpoints require the API key in the `X-API-Key` header. `/health`, `/docs`,
 and `/openapi.json` remain public. Use the **Authorize** button in Swagger UI to enter the
-key when testing interactively.
+key when testing interactively. `/health` is a readiness check: it executes `SELECT 1`
+against PostgreSQL and returns `503` when the database is unavailable. The Docker image uses
+this endpoint for its container healthcheck.
 
 ## Example requests
 
