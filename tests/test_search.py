@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 import app.api as api_module
 from app.embeddings import QUERY_INSTRUCTION
-from app.models import Client, Document
+from app.models import Client, Document, DocumentChunk
 from app.search import (
     DEFAULT_SEARCH_RESULT_LIMIT_PER_TYPE,
     DOCUMENT_SIMILARITY_THRESHOLD,
@@ -64,7 +64,6 @@ def test_search_returns_document_with_similarity_score(
         client_id=owner.id,
         title="Address evidence",
         content="Utility bill dated May 2026",
-        embedding=[0.5] * 384,
     )
     db_session.add_all([owner, document])
     db_session.commit()
@@ -137,7 +136,13 @@ def test_search_uses_postgres_vector_cosine_similarity(
         client_id=owner.id,
         title="Address evidence",
         content="Utility bill dated May 2026",
-        embedding=[0.5] * 384,
+        chunks=[
+            DocumentChunk(
+                position=0,
+                content="Utility bill dated May 2026",
+                embedding=[0.5] * 384,
+            )
+        ],
     )
     db_session.add_all([owner, document])
     db_session.commit()
@@ -152,6 +157,54 @@ def test_search_uses_postgres_vector_cosine_similarity(
     assert response.json()[0]["type"] == "document"
     assert response.json()[0]["score"] == pytest.approx(1.0)
     assert embedding_model.calls == [(QUERY_INSTRUCTION + "address proof", True)]
+
+
+def test_search_returns_document_once_using_its_best_matching_chunk(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    owner = Client(
+        id=uuid.uuid4(),
+        first_name="John",
+        last_name="Doe",
+        email="chunked@example.com",
+        social_links=[],
+    )
+    document = Document(
+        id=uuid.uuid4(),
+        client_id=owner.id,
+        title="Long financial report",
+        content="Opening material followed by address evidence near the end.",
+        chunks=[
+            DocumentChunk(
+                position=0,
+                content="Opening material",
+                embedding=[1.0] + [0.0] * 383,
+            ),
+            DocumentChunk(
+                position=1,
+                content="Utility bill dated May 2026",
+                embedding=[0.5] * 384,
+            ),
+            DocumentChunk(
+                position=2,
+                content="Further address evidence",
+                embedding=[0.5] * 384,
+            ),
+        ],
+    )
+    db_session.add_all([owner, document])
+    db_session.commit()
+
+    response = client.get(
+        "/search",
+        params={"q": "address proof", "client_limit": 0, "document_limit": 5},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["id"] == str(document.id)
+    assert response.json()[0]["score"] == pytest.approx(1.0)
 
 
 def test_search_defaults_to_25_results_per_type(
@@ -181,7 +234,6 @@ def test_search_defaults_to_25_results_per_type(
         client_id=owner.id,
         title="Relevant document",
         content="Relevant content",
-        embedding=[0.5] * 384,
     )
     db_session.add_all([owner, document])
     db_session.commit()
@@ -334,7 +386,8 @@ def test_document_search_uses_cosine_distance_and_threshold() -> None:
     sql = str(compiled)
 
     assert "<=>" in sql
-    assert "ORDER BY documents.embedding <=>" in sql
+    assert "JOIN document_chunks" in sql
+    assert "ORDER BY document_chunks.embedding <=>" in sql
     assert 1 - DOCUMENT_SIMILARITY_THRESHOLD in compiled.params.values()
 
 
@@ -461,7 +514,6 @@ def test_search_orders_clients_before_higher_scoring_documents(
         client_id=owner.id,
         title="Relevant document",
         content="Relevant content",
-        embedding=[0.5] * 384,
     )
     db_session.add_all([matched_client, owner, document])
     db_session.commit()

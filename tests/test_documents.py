@@ -6,8 +6,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.embeddings import EMBEDDING_DIMENSIONS
-from app.models import Document
+from app.embeddings import (
+    DOCUMENT_CHUNK_TOKEN_LIMIT,
+    DOCUMENT_CHUNK_TOKEN_OVERLAP,
+    EMBEDDING_DIMENSIONS,
+)
+from app.models import Document, DocumentChunk
 
 
 def test_create_document_for_client(
@@ -44,13 +48,55 @@ def test_create_document_for_client(
         "summary": None,
         "created_at": created_at,
     }
-    assert embedding_model.calls == [("Utility bill dated May 2026", True)]
+    assert embedding_model.calls == [(["Utility bill dated May 2026"], True)]
 
     document = db_session.scalar(select(Document))
     assert document is not None
-    assert document.embedding is not None
-    assert len(document.embedding) == EMBEDDING_DIMENSIONS
-    assert list(document.embedding) == [0.5] * EMBEDDING_DIMENSIONS
+    chunk = db_session.scalar(select(DocumentChunk))
+    assert chunk is not None
+    assert chunk.document_id == document.id
+    assert chunk.position == 0
+    assert chunk.content == document.content
+    assert len(chunk.embedding) == EMBEDDING_DIMENSIONS
+    assert list(chunk.embedding) == [0.5] * EMBEDDING_DIMENSIONS
+
+
+def test_create_long_document_generates_overlapping_chunks(
+    client: TestClient,
+    db_session: Session,
+    embedding_model,
+) -> None:
+    client_response = client.post(
+        "/clients",
+        json={
+            "first_name": "John",
+            "last_name": "Doe",
+            "email": "long-document@example.com",
+        },
+    )
+    words = [f"word{index}" for index in range(801)]
+    content = " ".join(words)
+
+    response = client.post(
+        f"/clients/{client_response.json()['id']}/documents",
+        json={"title": "Long report", "content": content},
+    )
+
+    assert response.status_code == 201
+    chunks = list(
+        db_session.scalars(select(DocumentChunk).order_by(DocumentChunk.position))
+    )
+    assert len(chunks) == 3
+    assert [chunk.position for chunk in chunks] == [0, 1, 2]
+    assert chunks[0].content.split()[-DOCUMENT_CHUNK_TOKEN_OVERLAP:] == (
+        chunks[1].content.split()[:DOCUMENT_CHUNK_TOKEN_OVERLAP]
+    )
+    assert chunks[1].content.split()[-DOCUMENT_CHUNK_TOKEN_OVERLAP:] == (
+        chunks[2].content.split()[:DOCUMENT_CHUNK_TOKEN_OVERLAP]
+    )
+    assert len(chunks[0].content.split()) == DOCUMENT_CHUNK_TOKEN_LIMIT
+    assert chunks[-1].content.endswith("word800")
+    assert embedding_model.calls == [([chunk.content for chunk in chunks], True)]
 
 
 def test_create_document_for_unknown_client_returns_not_found(client: TestClient) -> None:

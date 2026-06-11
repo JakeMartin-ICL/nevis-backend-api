@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session
 
 import app.api as api_module
 import app.summaries as summaries_module
-from app.embeddings import EMBEDDING_DIMENSIONS
 from app.models import Client, Document
 from app.summaries import (
     ANTHROPIC_SUMMARY_MODEL,
@@ -41,7 +40,6 @@ def add_document(db_session: Session, *, summary: str | None = None) -> Document
         title="Address proof",
         content="Utility bill dated May 2026",
         summary=summary,
-        embedding=[0.5] * EMBEDDING_DIMENSIONS,
     )
     db_session.add_all([owner, document])
     db_session.commit()

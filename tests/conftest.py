@@ -22,18 +22,56 @@ from app.embeddings import EMBEDDING_DIMENSIONS
 from app.main import app
 
 
-class FakeVector(list[float]):
-    def tolist(self) -> list[float]:
+class FakeEmbeddingResult(list):
+    def tolist(self) -> list[float] | list[list[float]]:
         return list(self)
+
+
+class FakeTokenizer:
+    def __init__(self) -> None:
+        self.tokens: list[str] = []
+
+    def encode(
+        self,
+        content: str,
+        *,
+        add_special_tokens: bool,
+        verbose: bool,
+    ) -> list[int]:
+        del add_special_tokens, verbose
+        start = len(self.tokens)
+        words = content.split()
+        self.tokens.extend(words)
+        return list(range(start, start + len(words)))
+
+    def decode(
+        self,
+        token_ids: list[int],
+        *,
+        skip_special_tokens: bool,
+        clean_up_tokenization_spaces: bool,
+    ) -> str:
+        del skip_special_tokens, clean_up_tokenization_spaces
+        return " ".join(self.tokens[token_id] for token_id in token_ids)
 
 
 class FakeEmbeddingModel:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, bool]] = []
+        self.calls: list[tuple[str | list[str], bool]] = []
+        self.tokenizer = FakeTokenizer()
 
-    def encode(self, content: str, *, normalize_embeddings: bool) -> FakeVector:
+    def encode(
+        self,
+        content: str | list[str],
+        *,
+        normalize_embeddings: bool,
+    ) -> FakeEmbeddingResult:
         self.calls.append((content, normalize_embeddings))
-        return FakeVector([0.5] * EMBEDDING_DIMENSIONS)
+        if isinstance(content, str):
+            return FakeEmbeddingResult([0.5] * EMBEDDING_DIMENSIONS)
+        return FakeEmbeddingResult(
+            [[0.5] * EMBEDDING_DIMENSIONS for _ in content]
+        )
 
 
 @pytest.fixture
